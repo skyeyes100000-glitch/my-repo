@@ -1,0 +1,79 @@
+services:
+  django:
+      build:
+      # Where the build files(context) are located.
+        context: .
+        dockerfile: docker\django\Dockerfile
+      volumes:
+        - ./app:/app
+      ports:
+        - "8000:8000"
+      # Start these containers before django container
+      depends_on:
+        db:
+          condition: service_healthy
+          restart: true
+        redis:
+          condition: service_healthy
+          restart: true
+      # injects variables into the container  
+      env_file:     
+        - envs/.env.dev
+
+  db:
+    image: postgres:15
+    container_name: postgres
+    # ${} Good for dynamic configs (CI/CD, multiple environments)
+    # environment:     
+    #   POSTGRES_DB: ${POSTGRES_DB}
+    #   POSTGRES_USER: ${POSTGRES_USER}
+    #   POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+
+    env_file:
+      - envs/.env.dev
+    # (-) with = for list configs vs dectionary conf with (:)
+    # environment:
+    #   - POSTGRES_DB= ${POSTGRES_DB}
+    #   - POSTGRES_USER= ${POSTGRES_USER}
+    #   - POSTGRES_PASSWORD= ${POSTGRES_PASSWORD}
+
+    # Django delay start only when DB is ready
+    healthcheck:  
+      test: ["CMD-SHELL", "pg_isready || exit 1"]
+      interval: 1m30s
+      timeout: 30s
+      retries: 5
+      start_period: 30s 
+    ports:
+      - "5432:5432"
+    # “Attach a volume called postgres_data to this container”
+    volumes:
+      - postgres_data:/var/lib/postgresql/data 
+
+  redis:
+    image: redis:7
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 30s
+      retries: 3
+          
+
+    
+  celery:
+    build:
+      context: .
+      dockerfile: docker/django/Dockerfile
+    # Run Celery worker instead of Django server.
+    command: celery -A project worker -l info
+    volumes:
+      - ./app:/app
+    depends_on:
+      redis:
+        condition: service_healthy
+    env_file:     
+      - envs/.env.dev
+
+  # Create and manage a named volume(hard disk in the docker)
+volumes:
+  postgres_data:
